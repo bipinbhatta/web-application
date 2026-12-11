@@ -1,0 +1,2067 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Our Museum 3D — Private Multiplayer Memory Gallery</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- PeerJS 1.5.5 for zero-config cross-device WebRTC multiplayer when hosted on your server -->
+  <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+  <!-- Import Map for Three.js r170 & Official Addons -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #14100e;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    .font-serif-display {
+      font-family: 'Cormorant Garamond', Georgia, serif;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      z-index: 1;
+      touch-action: none;
+      cursor: grab;
+    }
+    #canvas-container:active {
+      cursor: grabbing;
+    }
+
+    /* Projected 3D Labels (Name tags & Chat bubbles) */
+    .floating-label {
+      position: fixed;
+      transform: translate(-50%, -100%);
+      pointer-events: none;
+      z-index: 6;
+      transition: opacity 0.12s ease;
+      text-align: center;
+    }
+
+    .name-pill {
+      background: rgba(22, 17, 15, 0.84);
+      backdrop-filter: blur(8px);
+      color: #fdf8f4;
+      border: 1px solid rgba(212, 175, 55, 0.5);
+      padding: 3px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+      white-space: nowrap;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+    }
+
+    .chat-bubble {
+      background: #fffaf5;
+      color: #241915;
+      padding: 7px 13px;
+      border-radius: 16px;
+      font-size: 13px;
+      font-weight: 500;
+      margin-bottom: 7px;
+      max-width: 220px;
+      word-wrap: break-word;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.32);
+      border: 1px solid rgba(212, 175, 55, 0.55);
+      animation: popIn 0.22s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0.72); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    /* Heart & Rose Petal Celebration Overlay */
+    #hearts-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 40;
+      overflow: hidden;
+    }
+
+    .falling-heart {
+      position: absolute;
+      top: -45px;
+      font-size: 24px;
+      animation: fallDown linear forwards;
+    }
+
+    @keyframes fallDown {
+      0% { transform: translateY(0) rotate(0deg) scale(0.85); opacity: 1; }
+      100% { transform: translateY(112vh) rotate(360deg) scale(1.25); opacity: 0; }
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: rgba(255, 255, 255, 0.04);
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(212, 175, 55, 0.45);
+      border-radius: 99px;
+    }
+
+    #mobile-joystick {
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 3D WEBGL GALLERY CANVAS -->
+  <div id="canvas-container"></div>
+
+  <!-- FLOATING 3D-PROJECTED AVATAR NAME TAGS & CHAT BUBBLES -->
+  <div id="player-label" class="floating-label">
+    <div id="player-chat" class="chat-bubble hidden"></div>
+    <div id="player-name-tag" class="name-pill">Alex</div>
+  </div>
+  <div id="partner-label" class="floating-label">
+    <div id="partner-chat" class="chat-bubble hidden"></div>
+    <div id="partner-name-tag" class="name-pill">Sam ❤️</div>
+  </div>
+
+  <!-- HIDDEN REMOTE VOICE AUDIO STREAM -->
+  <audio id="remote-voice-audio" autoplay playsinline></audio>
+
+  <!-- CELEBRATION HEARTS LAYER -->
+  <div id="hearts-layer"></div>
+
+  <!-- ========================================================================
+       ROMANTIC WELCOME SCREEN (Unlocks Web Audio & Sets the Mood)
+       ======================================================================== -->
+  <div id="welcome-screen" class="fixed inset-0 z-50 bg-[#14100e]/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center transition-opacity duration-700">
+    <div class="max-w-md w-full bg-[#1e1815]/90 border border-amber-300/30 rounded-3xl p-8 shadow-2xl space-y-5">
+      <div class="text-xs font-semibold uppercase tracking-[0.25em] text-amber-300/80">A Private Collection</div>
+      <h1 id="welcome-title" class="font-serif-display text-4xl sm:text-5xl font-bold text-amber-100 leading-tight">
+        The Museum of Us
+      </h1>
+      <p id="welcome-dedication" class="text-sm text-amber-100/75 leading-relaxed font-serif-display italic text-lg">
+        “Every moment with you is a masterpiece worth framing forever.”
+      </p>
+      <div class="pt-2">
+        <button id="enter-museum-btn" class="w-full bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white font-semibold text-base py-3.5 px-6 rounded-2xl shadow-lg shadow-rose-950/50 transition transform hover:scale-[1.02]">
+          Enter Museum ✨
+        </button>
+      </div>
+      <p class="text-[11px] text-amber-200/45">Best experienced with sound on</p>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       TOP LUXURY GALLERY HUD
+       ======================================================================== -->
+  <header class="fixed top-0 left-0 right-0 z-20 p-3 sm:p-4 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <!-- Brand & Live Visitor Status -->
+    <div class="pointer-events-auto flex items-center gap-3 bg-[#1a1411]/88 backdrop-blur-md border border-amber-200/20 px-3.5 py-2 rounded-2xl shadow-xl">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500/25 to-rose-500/25 border border-amber-300/30 flex items-center justify-center text-base">
+        🏛️
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 id="hud-museum-title" class="font-serif-display text-amber-100 text-base sm:text-lg font-bold leading-none">The Museum of Us</h1>
+        </div>
+        <p id="room-status-text" class="text-[11px] text-amber-200/70 mt-0.5 flex items-center gap-1.5">
+          <span id="conn-dot" class="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block"></span>
+          <span id="conn-label">Waiting for partner to join...</span>
+        </p>
+      </div>
+    </div>
+
+    <!-- Top Right Action Buttons -->
+    <div class="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+      <button id="voice-toggle-btn" class="bg-[#1a1411]/88 hover:bg-[#2a211c] text-amber-100 border border-amber-200/20 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium backdrop-blur-md shadow-lg transition flex items-center gap-1.5">
+        <span id="voice-icon">🎙️</span>
+        <span class="hidden sm:inline" id="voice-label">Voice Off</span>
+      </button>
+
+      <button id="music-toggle-btn" class="bg-[#1a1411]/88 hover:bg-[#2a211c] text-amber-100 border border-amber-200/20 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium backdrop-blur-md shadow-lg transition flex items-center gap-1.5">
+        <span id="music-icon">🔊</span>
+        <span class="hidden sm:inline" id="music-label">Pause Music</span>
+      </button>
+
+      <button id="open-studio-btn" class="bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold shadow-lg shadow-rose-950/40 transition flex items-center gap-1.5">
+        <span>✨</span>
+        <span>Customize Gift</span>
+      </button>
+
+      <button id="share-gift-btn" class="bg-[#1a1411]/88 hover:bg-[#2a211c] text-amber-100 border border-amber-200/20 px-3 py-2 rounded-xl text-xs sm:text-sm font-medium backdrop-blur-md shadow-lg transition flex items-center gap-1.5">
+        <span>🔗</span>
+        <span class="hidden sm:inline">Invite Partner</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- CONTEXTUAL INTERACTION PROMPT (Bench / Artwork Inspection) -->
+  <div id="context-prompt" class="fixed top-20 left-1/2 -translate-x-1/2 z-20 hidden pointer-events-none">
+    <div id="context-prompt-text" class="bg-[#1a1411]/92 text-amber-100 border border-amber-400/40 px-4 py-2 rounded-full text-xs sm:text-sm font-medium shadow-2xl backdrop-blur-md">
+      Press <span class="font-bold text-amber-300">Sit on Bench</span> below to view The Big Question ✨
+    </div>
+  </div>
+
+  <!-- MOBILE VIRTUAL JOYSTICK -->
+  <div id="mobile-joystick" class="fixed bottom-28 left-5 w-24 h-24 rounded-full bg-white/10 border border-amber-200/30 backdrop-blur-sm z-20 md:hidden flex items-center justify-center">
+    <div id="joystick-nub" class="w-10 h-10 rounded-full bg-amber-200/75 shadow-lg pointer-events-none"></div>
+  </div>
+
+  <!-- ========================================================================
+       BOTTOM SOCIAL EMOTES & LIVE CHAT BAR
+       ======================================================================== -->
+  <footer class="fixed bottom-0 left-0 right-0 z-20 p-3 sm:p-4 flex flex-col items-center gap-2 pointer-events-none">
+    <!-- Emote Controls -->
+    <div class="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 bg-[#1a1411]/88 backdrop-blur-md border border-amber-200/20 p-1.5 sm:p-2 rounded-2xl shadow-2xl">
+      <button id="emote-hands" class="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-sm font-medium text-amber-100 hover:bg-white/10 transition flex items-center gap-1.5">
+        <span>🤝</span><span>Hold Hands</span>
+      </button>
+      <button id="emote-sit" class="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-sm font-medium text-amber-100 hover:bg-white/10 transition flex items-center gap-1.5">
+        <span>🛋️</span><span>Sit on Bench</span>
+      </button>
+      <button id="emote-kiss" class="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-sm font-medium text-amber-100 hover:bg-white/10 transition flex items-center gap-1.5">
+        <span>💋</span><span>Kiss / Rose</span>
+      </button>
+      <button id="emote-propose" class="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold text-rose-200 bg-rose-600/30 hover:bg-rose-600/50 border border-rose-400/35 transition flex items-center gap-1.5">
+        <span>💍</span><span>Propose</span>
+      </button>
+    </div>
+
+    <!-- Live Chat Input -->
+    <form id="chat-form" class="pointer-events-auto flex items-center gap-2 w-full max-w-md bg-[#1a1411]/92 backdrop-blur-md border border-amber-200/20 px-3 py-1.5 rounded-full shadow-xl">
+      <input id="chat-input" type="text" maxlength="90" placeholder="Whisper something sweet to your partner..." class="bg-transparent text-amber-50 placeholder-amber-200/40 text-xs sm:text-sm flex-1 focus:outline-none select-text" />
+      <button type="submit" class="bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold px-3.5 py-1.5 rounded-full transition">Send</button>
+    </form>
+
+    <div class="text-[11px] text-amber-100/60 hidden sm:block">
+      Walk: <strong>WASD / Arrows</strong> • Look: <strong>Click & Drag</strong> • Inspect Art: <strong>Click Any Frame</strong>
+    </div>
+  </footer>
+
+  <!-- ========================================================================
+       MODAL 1: "CUSTOMIZE GIFT" STUDIO (Creator Mode Only)
+       ======================================================================== -->
+  <div id="studio-modal" class="fixed inset-0 z-30 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-3 sm:p-6">
+    <div class="bg-[#1e1815] border border-amber-200/25 text-amber-50 w-full max-w-3xl max-h-[92vh] rounded-3xl shadow-2xl flex flex-col overflow-hidden">
+      <!-- Header -->
+      <div class="px-6 py-4 border-b border-amber-200/15 flex items-center justify-between bg-[#251d19]">
+        <div>
+          <h2 class="font-serif-display text-2xl font-bold text-amber-100">Make It Yours</h2>
+          <p class="text-xs text-amber-200/70">Personalize your names, photos, song, and dedication plaque</p>
+        </div>
+        <button id="close-studio-btn" class="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-amber-100 transition">✕</button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-6 overflow-y-auto space-y-6 select-text">
+        <!-- Couple Names & Appearance -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="bg-[#14100e]/80 p-4 rounded-2xl border border-amber-200/15 space-y-3">
+            <label class="block text-xs font-semibold uppercase tracking-wider text-amber-300">Your Name & Outfit</label>
+            <input id="input-your-name" type="text" value="Alex" maxlength="20" class="w-full bg-[#1e1815] border border-amber-200/20 rounded-xl px-3.5 py-2 text-sm text-amber-50 focus:border-amber-400 focus:outline-none" />
+            <div class="flex items-center justify-between gap-2 text-xs text-amber-200/75">
+              <span>Outfit Color:</span>
+              <input id="input-your-outfit" type="color" value="#1e3a5f" class="w-10 h-7 rounded cursor-pointer bg-transparent border-0" />
+            </div>
+          </div>
+
+          <div class="bg-[#14100e]/80 p-4 rounded-2xl border border-amber-200/15 space-y-3">
+            <label class="block text-xs font-semibold uppercase tracking-wider text-rose-300">Partner's Name & Outfit</label>
+            <input id="input-partner-name" type="text" value="Sam ❤️" maxlength="20" class="w-full bg-[#1e1815] border border-amber-200/20 rounded-xl px-3.5 py-2 text-sm text-amber-50 focus:border-amber-400 focus:outline-none" />
+            <div class="flex items-center justify-between gap-2 text-xs text-amber-200/75">
+              <span>Outfit Color:</span>
+              <input id="input-partner-outfit" type="color" value="#881337" class="w-10 h-7 rounded cursor-pointer bg-transparent border-0" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Entrance Dedication Plaque -->
+        <div class="bg-[#14100e]/80 p-4 rounded-2xl border border-amber-200/15 space-y-3">
+          <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">🏛️ Entrance Dedication Plaque</span>
+          <input id="input-plaque-title" type="text" value="The Museum of Us" maxlength="38" class="w-full bg-[#1e1815] border border-amber-200/20 rounded-xl px-3.5 py-2 text-sm text-amber-50 focus:border-amber-400 focus:outline-none" />
+          <textarea id="input-plaque-msg" rows="2" maxlength="140" class="w-full bg-[#1e1815] border border-amber-200/20 rounded-xl px-3.5 py-2 text-sm text-amber-50 focus:border-amber-400 focus:outline-none">Every moment with you is a masterpiece worth framing forever.</textarea>
+        </div>
+
+        <!-- 8 Auto-Fit Gallery Wall Frames -->
+        <div class="bg-[#14100e]/80 p-4 rounded-2xl border border-amber-200/15 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">🖼️ Your Framed Memories (Up to 8 Photos)</span>
+              <p class="text-xs text-amber-200/60 mt-0.5">Every frame automatically adjusts to fit portrait or landscape photos cleanly.</p>
+            </div>
+            <label class="cursor-pointer bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow transition">
+              <span>+ Choose Photos</span>
+              <input id="photo-upload-input" type="file" multiple accept="image/*" class="hidden" />
+            </label>
+          </div>
+          <div id="uploaded-thumbs" class="grid grid-cols-4 sm:grid-cols-8 gap-2 pt-1"></div>
+        </div>
+
+        <!-- Background Music -->
+        <div class="bg-[#14100e]/80 p-4 rounded-2xl border border-amber-200/15 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <span class="text-xs font-semibold uppercase tracking-wider text-amber-300">🎶 Your Song (Optional)</span>
+            <p class="text-xs text-amber-200/60 mt-1">Plays softly while you walk around, or enjoy the built-in romantic piano.</p>
+          </div>
+          <label class="cursor-pointer bg-white/10 hover:bg-white/20 text-amber-100 text-xs font-semibold px-4 py-2 rounded-xl transition">
+            <span>Choose Audio File</span>
+            <input id="audio-upload-input" type="file" accept="audio/*" class="hidden" />
+          </label>
+        </div>
+
+        <!-- The Big Question Finale -->
+        <div class="bg-[#14100e]/80 p-4 rounded-2xl border border-amber-200/15 space-y-3">
+          <span class="text-xs font-semibold uppercase tracking-wider text-rose-300">💖 The Big Question (Bench & Proposal Finale)</span>
+          <input id="input-big-question" type="text" value="Will you be my Valentine forever?" maxlength="64" class="w-full bg-[#1e1815] border border-amber-200/20 rounded-xl px-3.5 py-2 text-sm text-amber-50 focus:border-amber-400 focus:outline-none" />
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] text-amber-200/60 mb-1">Accept Button Text</label>
+              <input id="input-yes-label" type="text" value="Yes, a thousand times! ❤️" maxlength="30" class="w-full bg-[#1e1815] border border-amber-200/20 rounded-xl px-3 py-1.5 text-xs text-amber-50" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-amber-200/60 mb-1">Playful Button Text</label>
+              <input id="input-no-label" type="text" value="No" maxlength="20" class="w-full bg-[#1e1815] border border-amber-200/20 rounded-xl px-3 py-1.5 text-xs text-amber-50" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="px-6 py-4 border-t border-amber-200/15 bg-[#251d19] flex justify-end gap-3">
+        <button id="apply-studio-btn" class="bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white font-semibold text-sm px-6 py-2.5 rounded-xl shadow-lg transition">
+          Save & Enter Gallery ✨
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 2: ARTWORK CLOSE-UP LIGHTBOX INSPECTION
+       ======================================================================== -->
+  <div id="inspect-modal" class="fixed inset-0 z-30 bg-black/82 backdrop-blur-md hidden items-center justify-center p-4">
+    <div class="bg-[#1e1815] border border-amber-300/35 max-w-xl w-full rounded-3xl p-5 shadow-2xl text-center space-y-4">
+      <div class="relative bg-[#120e0c] rounded-2xl p-3 border border-amber-200/20 flex items-center justify-center">
+        <img id="inspect-img" src="" alt="Gallery Memory" class="max-h-[58vh] w-auto rounded-xl shadow-xl object-contain" />
+      </div>
+      <div>
+        <h3 id="inspect-title" class="font-serif-display text-2xl font-bold text-amber-100">Memory Title</h3>
+        <p id="inspect-sub" class="text-xs text-amber-200/75 mt-1">Caption</p>
+      </div>
+      <button id="close-inspect-btn" class="bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold px-5 py-2 rounded-full transition">
+        Back to Gallery
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 3: "THE BIG QUESTION" INTERACTIVE FINALE
+       ======================================================================== -->
+  <div id="question-modal" class="fixed inset-0 z-30 bg-black/68 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="bg-[#fffaf5] text-[#241915] w-full max-w-md rounded-3xl p-7 text-center shadow-2xl border-2 border-amber-300 relative overflow-hidden">
+      <div class="text-4xl mb-2">💌</div>
+      <p id="question-subtitle" class="text-xs font-semibold uppercase tracking-widest text-rose-600 mb-1">For Sam ❤️</p>
+      <h2 id="question-heading" class="font-serif-display text-3xl sm:text-4xl font-bold text-[#1f1512] leading-tight mb-3">
+        Will you be my Valentine forever?
+      </h2>
+      <p id="no-tease-text" class="text-xs text-rose-600 font-medium h-5 mb-4"></p>
+
+      <div class="flex flex-wrap items-center justify-center gap-4 min-h-[68px] relative">
+        <button id="big-yes-btn" class="bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white font-bold px-6 py-3 rounded-2xl shadow-lg shadow-rose-500/30 transition-all duration-200 text-base">
+          Yes, a thousand times! ❤️
+        </button>
+        <button id="runaway-no-btn" class="bg-stone-200 hover:bg-stone-300 text-stone-700 font-semibold px-5 py-2.5 rounded-2xl text-sm transition-all duration-150">
+          No
+        </button>
+      </div>
+
+      <button id="close-question-btn" class="mt-5 text-xs text-stone-400 hover:text-stone-600 underline">
+        Stand up from bench
+      </button>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 4: CROSS-DEVICE MULTIPLAYER INVITE LINK (PeerJS WebRTC)
+       ======================================================================== -->
+  <div id="share-modal" class="fixed inset-0 z-30 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="bg-[#1e1815] border border-amber-200/25 text-amber-50 w-full max-w-md rounded-3xl p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-serif-display text-2xl font-bold text-amber-100">Invite Your Partner 🔗</h3>
+        <button id="close-share-btn" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center">✕</button>
+      </div>
+      <p class="text-xs text-amber-200/75 leading-relaxed">
+        Share this live room link with your partner on any phone or computer. When both of you have the page open, you will see each other walk, chat, hold hands, and share the proposal moment in real time!
+      </p>
+      <div class="bg-[#120e0c] border border-amber-200/20 rounded-xl p-3 flex items-center justify-between gap-2">
+        <code id="gift-link-code" class="text-xs text-amber-300 truncate select-text"></code>
+        <button id="copy-link-btn" class="bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg shrink-0 transition">
+          Copy Link
+        </button>
+      </div>
+      <p id="copy-confirm-msg" class="text-xs text-emerald-400 hidden">✓ Invite link copied to clipboard!</p>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MODAL 5: INCOMING PARTNER GESTURE PROMPT (Yes / No Consent)
+       ======================================================================== -->
+  <div id="gesture-prompt-modal" class="fixed inset-0 z-40 bg-black/65 backdrop-blur-sm hidden items-center justify-center p-4">
+    <div class="bg-[#fffaf5] text-[#241915] w-full max-w-sm rounded-3xl p-6 text-center shadow-2xl border-2 border-amber-300 space-y-4">
+      <div id="gesture-prompt-emoji" class="text-4xl">🤝</div>
+      <div>
+        <p id="gesture-prompt-sender" class="text-xs font-semibold uppercase tracking-widest text-rose-600 mb-1">Alex asks...</p>
+        <h3 id="gesture-prompt-title" class="font-serif-display text-2xl sm:text-3xl font-bold text-[#1f1512]">
+          Will you hold my hand?
+        </h3>
+      </div>
+      <div class="flex items-center justify-center gap-3 pt-1">
+        <button id="gesture-accept-btn" class="bg-gradient-to-r from-rose-600 to-pink-600 hover:from-rose-500 hover:to-pink-500 text-white font-bold px-6 py-2.5 rounded-2xl shadow-lg shadow-rose-500/30 transition text-sm">
+          Yes ❤️
+        </button>
+        <button id="gesture-decline-btn" class="bg-stone-200 hover:bg-stone-300 text-stone-700 font-semibold px-5 py-2.5 rounded-2xl text-sm transition">
+          No
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       MAIN 3D ENGINE, PBR MATERIALS, SMART FRAMES & MULTIPLAYER MODULE
+       ======================================================================== -->
+  <script type="module">
+    import * as THREE from 'three';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    // ------------------------------------------------------------------------
+    // 1. URL PARAMS, ROOM CODE & APPLICATION STATE
+    // ------------------------------------------------------------------------
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomCode = (urlParams.get('room') || ('MUSEUM-' + Math.random().toString(36).substring(2, 6).toUpperCase())).toUpperCase();
+    const isRecipientView = urlParams.get('gift') === '1';
+
+    if (isRecipientView) {
+      document.getElementById('open-studio-btn').style.display = 'none';
+    }
+
+    try {
+      if (window.location.protocol.startsWith('http')) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.set('room', roomCode);
+        window.history.replaceState({}, '', cleanUrl.toString());
+      }
+    } catch (e) {}
+
+    const inviteUrlObj = (() => {
+      try {
+        if (window.location.protocol.startsWith('http')) {
+          const u = new URL(window.location.href);
+          u.searchParams.set('room', roomCode);
+          u.searchParams.set('gift', '1');
+          return u.toString();
+        }
+      } catch (e) {}
+      return `https://yourmuseum.com/?room=${roomCode}&gift=1`;
+    })();
+    document.getElementById('gift-link-code').textContent = inviteUrlObj;
+
+    const state = {
+      yourName: 'Alex',
+      partnerName: 'Sam ❤️',
+      yourOutfitColor: '#1e3a5f',
+      partnerOutfitColor: '#881337',
+      plaqueTitle: 'The Museum of Us',
+      plaqueMessage: 'Every moment with you is a masterpiece worth framing forever.',
+      bigQuestion: 'Will you be my Valentine forever?',
+      yesLabel: 'Yes, a thousand times! ❤️',
+      noLabel: 'No',
+      noAttempts: 0,
+      holdingHands: false,
+      sittingOnBench: false,
+      proposing: false,
+      musicPlaying: false,
+      customAudioEl: null
+    };
+
+    const NO_TEASE_MESSAGES = [
+      'Are you sure? Look around at all our memories! 🥺',
+      'Oops, I think your finger slipped! Try the shiny pink button 😉',
+      'Nice try, that button is shy today! 💕',
+      'Almost had it... just click Yes already! 😄',
+      'Resistance is futile in the Museum of Love! ✨',
+      'Okay, I took that button away so you can pick the right one ❤️'
+    ];
+
+    const GESTURE_CONFIG = {
+      hands: {
+        emoji: '🤝',
+        askTitle: 'Will you hold my hand?',
+        yesText: 'Yes, hold hands 🤝',
+        noText: 'Not right now',
+        sentBubble: 'Offered hand 🤝...'
+      },
+      bench: {
+        emoji: '🛋️',
+        askTitle: 'Sit together on the gallery bench?',
+        yesText: 'Yes, let’s sit ❤️',
+        noText: 'Keep walking',
+        sentBubble: 'Invited to sit on bench 🛋️'
+      },
+      kiss: {
+        emoji: '🌹',
+        askTitle: 'May I give you a rose & a kiss?',
+        yesText: 'Yes! 💋🌹',
+        noText: 'Blush & pass 😊',
+        sentBubble: 'Offered a rose 🌹...'
+      },
+      propose: {
+        emoji: '💍',
+        askTitle: 'A special question awaits you...',
+        yesText: 'View Question ❤️',
+        noText: 'Wait',
+        sentBubble: 'Got down on one knee 💍...'
+      }
+    };
+
+    // ------------------------------------------------------------------------
+    // 2. ROMANTIC PIANO SYNTHESIZER (Zero External Audio Dependencies)
+    // ------------------------------------------------------------------------
+    class RomanticPianoSynth {
+      constructor() {
+        this.ctx = null;
+        this.timer = null;
+        this.step = 0;
+        this.chords = [
+          [261.63, 329.63, 392.00, 493.88],
+          [220.00, 261.63, 329.63, 392.00],
+          [174.61, 220.00, 261.63, 349.23],
+          [196.00, 246.94, 293.66, 392.00]
+        ];
+      }
+      start() {
+        if (state.customAudioEl) {
+          state.customAudioEl.play().catch(() => {});
+          return;
+        }
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (AudioCtx) this.ctx = new AudioCtx();
+        }
+        if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+        if (this.timer) return;
+
+        this.timer = setInterval(() => {
+          if (!state.musicPlaying || !this.ctx || state.customAudioEl) return;
+          const chord = this.chords[Math.floor(this.step / 4) % this.chords.length];
+          const freq = chord[this.step % chord.length];
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(0.055, now + 0.08);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.9);
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 2.0);
+          this.step++;
+        }, 620);
+      }
+      stop() {
+        if (state.customAudioEl) state.customAudioEl.pause();
+        if (this.timer) {
+          clearInterval(this.timer);
+          this.timer = null;
+        }
+      }
+    }
+    const pianoSynth = new RomanticPianoSynth();
+
+    // ------------------------------------------------------------------------
+    // 3. THREE.JS SCENE, PMREM PBR ENVIRONMENT & GALLERY ARCHITECTURE
+    // ------------------------------------------------------------------------
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#191310');
+    scene.fog = new THREE.FogExp2('#191310', 0.018);
+
+    const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 80);
+    camera.position.set(0, 2.2, 11.5);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    container.appendChild(renderer.domElement);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.45;
+
+    const HALL_W = 12.6;
+    const HALL_L = 22.0;
+    const WALL_H = 5.4;
+    const BENCH_POS = new THREE.Vector3(0, 0, -5.2);
+
+    // Lighting
+    const hemiLight = new THREE.HemisphereLight('#fff3e0', '#3d2c22', 0.85);
+    scene.add(hemiLight);
+
+    const skylightPositions = [-6.5, 0, 6.5];
+    skylightPositions.forEach((zPos) => {
+      const pt = new THREE.PointLight('#ffe8c8', 14, 16, 1.5);
+      pt.position.set(0, WALL_H - 0.5, zPos);
+      scene.add(pt);
+    });
+
+    // Procedural Marble Floor Texture
+    function createMarbleTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512;
+      c.height = 512;
+      const g = c.getContext('2d');
+      g.fillStyle = '#efe7dc';
+      g.fillRect(0, 0, 512, 512);
+      g.strokeStyle = 'rgba(180, 162, 142, 0.25)';
+      g.lineWidth = 2;
+      for (let i = 0; i < 18; i++) {
+        g.beginPath();
+        g.moveTo(Math.random() * 512, 0);
+        g.bezierCurveTo(Math.random() * 512, 170, Math.random() * 512, 340, Math.random() * 512, 512);
+        g.stroke();
+      }
+      g.strokeStyle = 'rgba(155, 136, 116, 0.35)';
+      g.strokeRect(1, 1, 510, 510);
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(6, 10);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: createMarbleTexture(),
+      roughness: 0.24,
+      metalness: 0.06
+    });
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALL_W, HALL_L), floorMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+
+    // Royal Crimson Velvet Runner Carpet
+    const runnerMat = new THREE.MeshStandardMaterial({ color: '#6b1426', roughness: 0.88 });
+    const runner = new THREE.Mesh(new THREE.PlaneGeometry(2.6, HALL_L - 2.4), runnerMat);
+    runner.rotation.x = -Math.PI / 2;
+    runner.position.y = 0.008;
+    runner.receiveShadow = true;
+    scene.add(runner);
+
+    // Gallery Walls & Ceiling
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#f4ede4', roughness: 0.82 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#d4af37', roughness: 0.3, metalness: 0.82 });
+
+    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, WALL_H, HALL_L), wallMat);
+    leftWall.position.set(-HALL_W / 2 - 0.2, WALL_H / 2, 0);
+    leftWall.receiveShadow = true;
+    scene.add(leftWall);
+
+    const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.4, WALL_H, HALL_L), wallMat);
+    rightWall.position.set(HALL_W / 2 + 0.2, WALL_H / 2, 0);
+    rightWall.receiveShadow = true;
+    scene.add(rightWall);
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(HALL_W + 0.8, WALL_H, 0.4), wallMat);
+    backWall.position.set(0, WALL_H / 2, -HALL_L / 2 - 0.2);
+    backWall.receiveShadow = true;
+    scene.add(backWall);
+
+    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(HALL_W + 0.8, WALL_H, 0.4), wallMat);
+    frontWall.position.set(0, WALL_H / 2, HALL_L / 2 + 0.2);
+    scene.add(frontWall);
+
+    const ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(HALL_W + 0.8, HALL_L + 0.8),
+      new THREE.MeshStandardMaterial({ color: '#e6dccf', roughness: 0.9 })
+    );
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = WALL_H;
+    scene.add(ceiling);
+
+    // Velvet Gallery Bench
+    const benchGroup = new THREE.Group();
+    benchGroup.position.copy(BENCH_POS);
+    const seat = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 0.22, 0.85),
+      new THREE.MeshStandardMaterial({ color: '#5c1122', roughness: 0.78 })
+    );
+    seat.position.y = 0.52;
+    seat.castShadow = true;
+    benchGroup.add(seat);
+    [-1.15, 1.15].forEach((lx) => {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.44, 0.72), trimMat);
+      leg.position.set(lx, 0.22, 0);
+      benchGroup.add(leg);
+    });
+    scene.add(benchGroup);
+
+    // Floating Ambient Dust Motes
+    const moteGeo = new THREE.BufferGeometry();
+    const moteCount = 160;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.random() - 0.5) * (HALL_W - 1.5);
+      motePos[i * 3 + 1] = 0.5 + Math.random() * (WALL_H - 1.0);
+      motePos[i * 3 + 2] = (Math.random() - 0.5) * (HALL_L - 1.5);
+    }
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const dustMotes = new THREE.Points(
+      moteGeo,
+      new THREE.PointsMaterial({ color: '#ffe6b3', size: 0.045, transparent: true, opacity: 0.55 })
+    );
+    scene.add(dustMotes);
+
+    // ------------------------------------------------------------------------
+    // 4. ENTRANCE PLAQUE & BACK WALL INTERACTIVE SCREEN
+    // ------------------------------------------------------------------------
+    const plaqueCanvas = document.createElement('canvas');
+    plaqueCanvas.width = 1024;
+    plaqueCanvas.height = 512;
+    const plaqueTex = new THREE.CanvasTexture(plaqueCanvas);
+    plaqueTex.colorSpace = THREE.SRGBColorSpace;
+
+    function renderPlaque() {
+      const g = plaqueCanvas.getContext('2d');
+      g.fillStyle = '#1b1512';
+      g.fillRect(0, 0, 1024, 512);
+      g.strokeStyle = '#d4af37';
+      g.lineWidth = 12;
+      g.strokeRect(24, 24, 976, 464);
+      g.fillStyle = '#d4af37';
+      g.font = '600 24px Georgia, serif';
+      g.textAlign = 'center';
+      g.fillText('A PERMANENT COLLECTION', 512, 95);
+      g.fillStyle = '#fff6e8';
+      g.font = 'bold 62px Georgia, serif';
+      g.fillText(state.plaqueTitle, 512, 185);
+      g.fillStyle = '#e8d8c3';
+      g.font = 'italic 32px Georgia, serif';
+      const words = state.plaqueMessage.split(' ');
+      let line = '';
+      let y = 265;
+      for (const w of words) {
+        const test = line + w + ' ';
+        if (g.measureText(test).width > 840) {
+          g.fillText(line.trim(), 512, y);
+          line = w + ' ';
+          y += 44;
+        } else {
+          line = test;
+        }
+      }
+      g.fillText(line.trim(), 512, y);
+      g.fillStyle = '#d4af37';
+      g.font = '600 26px Georgia, serif';
+      g.fillText(`Curated with love by ${state.yourName} for ${state.partnerName}`, 512, 435);
+      plaqueTex.needsUpdate = true;
+    }
+    renderPlaque();
+
+    const plaqueMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 1.7),
+      new THREE.MeshStandardMaterial({ map: plaqueTex, roughness: 0.35 })
+    );
+    plaqueMesh.position.set(0, 2.35, HALL_L / 2 - 0.03);
+    plaqueMesh.rotation.y = Math.PI;
+    scene.add(plaqueMesh);
+
+    // Back Gallery Screen (Shows Question / Celebration)
+    const screenCanvas = document.createElement('canvas');
+    screenCanvas.width = 1024;
+    screenCanvas.height = 576;
+    const screenTex = new THREE.CanvasTexture(screenCanvas);
+    screenTex.colorSpace = THREE.SRGBColorSpace;
+
+    function renderScreenCanvas(celebrating = false) {
+      const g = screenCanvas.getContext('2d');
+      const grad = g.createLinearGradient(0, 0, 1024, 576);
+      grad.addColorStop(0, celebrating ? '#4c0519' : '#1c1512');
+      grad.addColorStop(1, celebrating ? '#881337' : '#2c201a');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 1024, 576);
+      g.strokeStyle = '#d4af37';
+      g.lineWidth = 10;
+      g.strokeRect(20, 20, 984, 536);
+
+      g.textAlign = 'center';
+      if (celebrating) {
+        g.fillStyle = '#fda4af';
+        g.font = 'bold 34px Georgia, serif';
+        g.fillText('❤️ SHE SAID YES! ❤️', 512, 165);
+        g.fillStyle = '#fff1f2';
+        g.font = 'bold 64px Georgia, serif';
+        g.fillText(`${state.yourName} & ${state.partnerName}`, 512, 285);
+        g.fillStyle = '#fde68a';
+        g.font = 'italic 34px Georgia, serif';
+        g.fillText('Forever starts today ✨', 512, 385);
+      } else {
+        g.fillStyle = '#fbbf24';
+        g.font = '600 24px Georgia, serif';
+        g.fillText(`FOR ${state.partnerName.toUpperCase()}`, 512, 145);
+        g.fillStyle = '#fffaf0';
+        g.font = 'bold 54px Georgia, serif';
+        g.fillText(state.bigQuestion, 512, 275);
+        g.fillStyle = '#e7d5be';
+        g.font = 'italic 28px Georgia, serif';
+        g.fillText('Sit on the velvet bench below to answer...', 512, 415);
+      }
+      screenTex.needsUpdate = true;
+    }
+    renderScreenCanvas(false);
+
+    const screenFrame = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.55, 0.14), trimMat);
+    screenFrame.position.set(0, 2.55, -HALL_L / 2 + 0.07);
+    scene.add(screenFrame);
+
+    const screenMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(4.15, 2.33),
+      new THREE.MeshStandardMaterial({ map: screenTex, roughness: 0.25 })
+    );
+    screenMesh.position.set(0, 2.55, -HALL_L / 2 + 0.15);
+    scene.add(screenMesh);
+
+    // ------------------------------------------------------------------------
+    // 5. 8 SMART AUTO-ASPECT-FIT GILDED PICTURE FRAMES
+    // ------------------------------------------------------------------------
+    const galleryFrames = [];
+    const defaultMemories = [
+      { title: 'Where It All Began', sub: 'Our very first coffee & endless laughs', c1: '#f59e0b', c2: '#b45309' },
+      { title: 'Golden Hour Walks', sub: 'Chasing sunsets hand in hand', c1: '#ec4899', c2: '#831843' },
+      { title: 'Late Night Drives', sub: 'Singing our favorite songs out loud', c1: '#6366f1', c2: '#312e81' },
+      { title: 'Our Favorite Getaway', sub: 'Every place feels like home with you', c1: '#14b8a6', c2: '#115e59' },
+      { title: 'Quiet Sunday Mornings', sub: 'Coffee, sunshine, and nowhere to be', c1: '#f97316', c2: '#9a3412' },
+      { title: 'Unforgettable Laughter', sub: 'The moments that made me fall harder', c1: '#e11d48', c2: '#881337' },
+      { title: 'Stargazing Together', sub: 'Making wishes under the night sky', c1: '#3b82f6', c2: '#1e3a8a' },
+      { title: 'Every Chapter Ahead', sub: 'Here is to a lifetime of memories', c1: '#d97706', c2: '#78350f' }
+    ];
+
+    function makePlaceholderDataURL(mem, index) {
+      const c = document.createElement('canvas');
+      c.width = 640;
+      c.height = 480;
+      const g = c.getContext('2d');
+      const grd = g.createLinearGradient(0, 0, 640, 480);
+      grd.addColorStop(0, mem.c1);
+      grd.addColorStop(1, mem.c2);
+      g.fillStyle = grd;
+      g.fillRect(0, 0, 640, 480);
+      g.strokeStyle = 'rgba(255,255,255,0.35)';
+      g.lineWidth = 6;
+      g.strokeRect(24, 24, 592, 432);
+      g.fillStyle = '#ffffff';
+      g.textAlign = 'center';
+      g.font = 'bold 34px Georgia, serif';
+      g.fillText(mem.title, 320, 225);
+      g.font = 'italic 22px Georgia, serif';
+      g.fillStyle = 'rgba(255,255,255,0.88)';
+      g.fillText(mem.sub, 320, 275);
+      g.font = '600 16px sans-serif';
+      g.fillText(`MEMORY #${index + 1}`, 320, 415);
+      return c.toDataURL('image/jpeg', 0.9);
+    }
+
+    const zSlots = [-6.8, -2.3, 2.3, 6.8];
+    const matBoardMat = new THREE.MeshStandardMaterial({ color: '#faf6f0', roughness: 0.9 });
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: '#ffffff',
+      transparent: true,
+      opacity: 0.14,
+      roughness: 0.08,
+      metalness: 0.1,
+      reflectivity: 0.9
+    });
+
+    for (let i = 0; i < 8; i++) {
+      const isLeft = i < 4;
+      const zPos = zSlots[i % 4];
+      const group = new THREE.Group();
+      group.position.set(isLeft ? -HALL_W / 2 + 0.04 : HALL_W / 2 - 0.04, 2.25, zPos);
+      group.rotation.y = isLeft ? Math.PI / 2 : -Math.PI / 2;
+
+      const outerFrame = new THREE.Mesh(new THREE.BoxGeometry(2.15, 1.65, 0.1), trimMat);
+      outerFrame.castShadow = true;
+      group.add(outerFrame);
+
+      const matBoard = new THREE.Mesh(new THREE.PlaneGeometry(1.94, 1.44), matBoardMat);
+      matBoard.position.z = 0.052;
+      group.add(matBoard);
+
+      const artMat = new THREE.MeshStandardMaterial({ roughness: 0.45 });
+      const artMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.74, 1.24), artMat);
+      artMesh.position.z = 0.056;
+      group.add(artMesh);
+
+      const glassPane = new THREE.Mesh(new THREE.PlaneGeometry(1.94, 1.44), glassMat);
+      glassPane.position.z = 0.062;
+      group.add(glassPane);
+
+      scene.add(group);
+
+      const frameObj = {
+        index: i,
+        group,
+        outerFrame,
+        matBoard,
+        artMesh,
+        artMat,
+        glassPane,
+        title: defaultMemories[i].title,
+        sub: defaultMemories[i].sub,
+        imageSrc: ''
+      };
+      galleryFrames.push(frameObj);
+      applyImageToFrame(frameObj, makePlaceholderDataURL(defaultMemories[i], i), defaultMemories[i].title, defaultMemories[i].sub);
+    }
+
+    function applyImageToFrame(frameObj, srcUrl, title, sub) {
+      const img = new Image();
+      img.onload = () => {
+        const aspect = (img.naturalWidth || 4) / (img.naturalHeight || 3);
+        const maxW = 1.95;
+        const maxH = 1.75;
+        let artW = maxW;
+        let artH = artW / aspect;
+        if (artH > maxH) {
+          artH = maxH;
+          artW = artH * aspect;
+        }
+
+        const pad = 0.14;
+        const framePad = 0.18;
+
+        frameObj.artMesh.geometry.dispose();
+        frameObj.artMesh.geometry = new THREE.PlaneGeometry(artW, artH);
+
+        frameObj.matBoard.geometry.dispose();
+        frameObj.matBoard.geometry = new THREE.PlaneGeometry(artW + pad * 2, artH + pad * 2);
+
+        frameObj.glassPane.geometry.dispose();
+        frameObj.glassPane.geometry = new THREE.PlaneGeometry(artW + pad * 2, artH + pad * 2);
+
+        frameObj.outerFrame.geometry.dispose();
+        frameObj.outerFrame.geometry = new THREE.BoxGeometry(artW + framePad * 2, artH + framePad * 2, 0.1);
+
+        const tex = new THREE.Texture(img);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+        tex.needsUpdate = true;
+
+        if (frameObj.artMat.map) frameObj.artMat.map.dispose();
+        frameObj.artMat.map = tex;
+        frameObj.artMat.needsUpdate = true;
+
+        frameObj.title = title;
+        frameObj.sub = sub;
+        frameObj.imageSrc = srcUrl;
+      };
+      img.src = srcUrl;
+    }
+
+    // ------------------------------------------------------------------------
+    // 6. LIFELIKE HUMAN AVATAR BUILDER (Multi-Layered Eyes & Articulated Limbs)
+    // ------------------------------------------------------------------------
+    function createHumanEyeTexture(irisColor = '#3b5998') {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 128;
+      const g = c.getContext('2d');
+      g.fillStyle = '#f8f6f2';
+      g.fillRect(0, 0, 128, 128);
+      // Limbal ring
+      g.fillStyle = '#1e293b';
+      g.beginPath();
+      g.arc(64, 64, 30, 0, Math.PI * 2);
+      g.fill();
+      // Iris
+      g.fillStyle = irisColor;
+      g.beginPath();
+      g.arc(64, 64, 27, 0, Math.PI * 2);
+      g.fill();
+      // Pupil
+      g.fillStyle = '#09090b';
+      g.beginPath();
+      g.arc(64, 64, 12, 0, Math.PI * 2);
+      g.fill();
+      // Corneal catchlight
+      g.fillStyle = '#ffffff';
+      g.beginPath();
+      g.arc(71, 56, 4.5, 0, Math.PI * 2);
+      g.fill();
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    }
+
+    function createHumanAvatar(outfitHex, skinHex, hairHex, longHair = false) {
+      const root = new THREE.Group();
+      const skinMat = new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.62 });
+      const chestMat = new THREE.MeshStandardMaterial({ color: outfitHex, roughness: 0.68 });
+      const trouserMat = new THREE.MeshStandardMaterial({ color: '#1f2937', roughness: 0.78 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: hairHex, roughness: 0.72 });
+      const shoeMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.5 });
+
+      const pelvis = new THREE.Group();
+      pelvis.position.y = 0.94;
+      root.add(pelvis);
+
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.145, 0.52, 16), chestMat);
+      torso.position.y = 0.28;
+      torso.castShadow = true;
+      pelvis.add(torso);
+
+      // Head & Realistic Eyes
+      const headGroup = new THREE.Group();
+      headGroup.position.y = 0.68;
+      pelvis.add(headGroup);
+
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 24, 24), skinMat);
+      head.scale.set(0.92, 1.08, 0.96);
+      head.castShadow = true;
+      headGroup.add(head);
+
+      const hairCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.142, 20, 20, 0, Math.PI * 2, 0, Math.PI * 0.58),
+        hairMat
+      );
+      hairCap.position.y = 0.015;
+      hairCap.rotation.x = -0.15;
+      headGroup.add(hairCap);
+
+      if (longHair) {
+        const backHair = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.15, 0.34, 16), hairMat);
+        backHair.position.set(0, -0.1, -0.04);
+        headGroup.add(backHair);
+      }
+
+      const eyeTex = createHumanEyeTexture(longHair ? '#4a6b53' : '#3b5998');
+      const eyeMat = new THREE.MeshStandardMaterial({ map: eyeTex, roughness: 0.15 });
+      [-0.046, 0.046].forEach((ex) => {
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.024, 16, 16), eyeMat);
+        eye.position.set(ex, 0.015, 0.118);
+        eye.rotation.y = -Math.PI / 2;
+        headGroup.add(eye);
+      });
+
+      // Articulated Limbs
+      function makeLimb(rTop, rBot, len, mat, footMat = null) {
+        const pivot = new THREE.Group();
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, len, 12), mat);
+        mesh.position.y = -len / 2;
+        mesh.castShadow = true;
+        pivot.add(mesh);
+        if (footMat) {
+          const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.06, 0.19), footMat);
+          shoe.position.set(0, -len, 0.04);
+          pivot.add(shoe);
+        }
+        return pivot;
+      }
+
+      const leftLeg = makeLimb(0.072, 0.055, 0.88, trouserMat, shoeMat);
+      leftLeg.position.set(-0.085, 0, 0);
+      pelvis.add(leftLeg);
+
+      const rightLeg = makeLimb(0.072, 0.055, 0.88, trouserMat, shoeMat);
+      rightLeg.position.set(0.085, 0, 0);
+      pelvis.add(rightLeg);
+
+      const leftArm = makeLimb(0.052, 0.042, 0.56, chestMat);
+      leftArm.position.set(-0.21, 0.5, 0);
+      pelvis.add(leftArm);
+
+      const rightArm = makeLimb(0.052, 0.042, 0.56, chestMat);
+      rightArm.position.set(0.21, 0.5, 0);
+      pelvis.add(rightArm);
+
+      // Engagement Ring Box (shown when proposing)
+      const ringBox = new THREE.Group();
+      ringBox.position.set(0, -0.54, 0.12);
+      ringBox.visible = false;
+      const boxBase = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.06, 0.09),
+        new THREE.MeshStandardMaterial({ color: '#9f1239', roughness: 0.4 })
+      );
+      const diamond = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.025),
+        new THREE.MeshStandardMaterial({ color: '#e0f2fe', emissive: '#bae6fd', emissiveIntensity: 0.8 })
+      );
+      diamond.position.y = 0.045;
+      ringBox.add(boxBase, diamond);
+      rightArm.add(ringBox);
+
+      root.userData = { pelvis, torso, headGroup, leftLeg, rightLeg, leftArm, rightArm, chestMat, ringBox };
+      return root;
+    }
+
+    const playerAvatar = createHumanAvatar(
+      isRecipientView ? state.partnerOutfitColor : state.yourOutfitColor,
+      '#eac09e',
+      isRecipientView ? '#3b2314' : '#1f1611',
+      isRecipientView
+    );
+    playerAvatar.position.set(isRecipientView ? 0.8 : -0.8, 0, 7.5);
+    playerAvatar.rotation.y = Math.PI;
+    scene.add(playerAvatar);
+
+    const partnerAvatar = createHumanAvatar(
+      isRecipientView ? state.yourOutfitColor : state.partnerOutfitColor,
+      '#f1c9a8',
+      isRecipientView ? '#1f1611' : '#3b2314',
+      !isRecipientView
+    );
+    partnerAvatar.position.set(isRecipientView ? -0.8 : 0.8, 0, 7.5);
+    partnerAvatar.rotation.y = Math.PI;
+    partnerAvatar.visible = false;
+    scene.add(partnerAvatar);
+
+    document.getElementById('partner-label').style.display = 'none';
+    document.getElementById('player-name-tag').textContent = isRecipientView ? state.partnerName : state.yourName;
+    document.getElementById('partner-name-tag').textContent = isRecipientView ? state.yourName : state.partnerName;
+
+    // ------------------------------------------------------------------------
+    // 7. CROSS-DEVICE MULTIPLAYER & FREE WEBRTC VOICE CHAT (PeerJS 1.5.5)
+    // ------------------------------------------------------------------------
+    let peer = null;
+    let activeConn = null;
+    let remotePeerId = null;
+    let remotePeerActive = false;
+    let lastRemotePacket = 0;
+    let localVoiceStream = null;
+    let activeMediaCall = null;
+    let voiceEnabled = false;
+
+    const localChannel = ('BroadcastChannel' in window) ? new BroadcastChannel('museum_' + roomCode) : null;
+    const localTabId = Math.random().toString(36).slice(2, 8);
+
+    function setConnectionStatus(connected, text) {
+      const dot = document.getElementById('conn-dot');
+      const label = document.getElementById('conn-label');
+      dot.className = `w-1.5 h-1.5 rounded-full inline-block ${connected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`;
+      label.textContent = text;
+    }
+
+    function handleIncomingPeerData(data) {
+      if (!data || data.sender === localTabId) return;
+      remotePeerActive = true;
+      lastRemotePacket = performance.now();
+      partnerAvatar.visible = true;
+      document.getElementById('partner-label').style.display = 'block';
+
+      partnerAvatar.position.set(data.x, 0, data.z);
+      partnerAvatar.rotation.y = data.ry;
+      partnerAvatar.userData.isMoving = data.moving;
+      partnerAvatar.userData.sitting = data.sitting;
+      partnerAvatar.userData.proposing = data.proposing;
+
+      if (data.name) document.getElementById('partner-name-tag').textContent = data.name;
+      if (data.outfitColor && partnerAvatar.userData.chestMat) {
+        partnerAvatar.userData.chestMat.color.set(data.outfitColor);
+      }
+      if (data.chat) showChatBubble('partner', data.chat);
+      if (data.celebrate) {
+        renderScreenCanvas(true);
+        spawnCelebrationHearts(40);
+      }
+
+      // Handle Incoming Interactive Gesture Requests & Responses
+      if (data.gestureRequest) {
+        openIncomingGesturePrompt(data.gestureRequest, data.name || (isRecipientView ? state.yourName : state.partnerName));
+      }
+      if (data.gestureResponse) {
+        handleGestureAcceptedOrDeclined(data.gestureResponse, true);
+      }
+
+      setConnectionStatus(true, 'Partner Connected Live • 2 Visitors');
+    }
+
+    function broadcastSync(extra = {}) {
+      const myDisplayName = isRecipientView ? state.partnerName : state.yourName;
+      const myOutfitColor = isRecipientView ? state.partnerOutfitColor : state.yourOutfitColor;
+      const packet = {
+        sender: localTabId,
+        x: playerAvatar.position.x,
+        z: playerAvatar.position.z,
+        ry: playerAvatar.rotation.y,
+        moving: Boolean(playerAvatar.userData.isMoving),
+        sitting: state.sittingOnBench,
+        proposing: state.proposing,
+        name: myDisplayName,
+        outfitColor: myOutfitColor,
+        ...extra
+      };
+      if (activeConn && activeConn.open) {
+        activeConn.send(packet);
+      }
+      if (localChannel) {
+        localChannel.postMessage(packet);
+      }
+    }
+
+    if (localChannel) {
+      localChannel.onmessage = (e) => handleIncomingPeerData(e.data);
+    }
+
+    // Initialize PeerJS Host / Guest automatically via ?room=CODE
+    function initCrossDeviceMultiplayer() {
+      const isSandboxedPreview =
+        window.location.protocol === 'blob:' ||
+        window.location.protocol === 'about:' ||
+        window.location.hostname === '';
+
+      if (isSandboxedPreview || typeof Peer === 'undefined') {
+        setConnectionStatus(false, 'Solo Exploration • Waiting for partner');
+        return;
+      }
+
+      const hostPeerId = `ourmuseum-${roomCode.toLowerCase()}-host`;
+
+      try {
+        peer = new Peer(hostPeerId);
+
+        peer.on('open', () => {
+          setConnectionStatus(false, 'Waiting for partner to join...');
+        });
+
+        peer.on('connection', (conn) => {
+          activeConn = conn;
+          remotePeerId = conn.peer;
+          conn.on('open', () => {
+            setConnectionStatus(true, 'Partner Joined • 2 Visitors');
+            broadcastSync();
+            if (voiceEnabled && localVoiceStream) startVoiceCallToPartner();
+          });
+          conn.on('data', handleIncomingPeerData);
+        });
+
+        // Answer incoming WebRTC voice calls from partner automatically
+        peer.on('call', async (call) => {
+          if (activeMediaCall && activeMediaCall !== call) {
+            activeMediaCall.close();
+          }
+          activeMediaCall = call;
+          remotePeerId = call.peer;
+
+          if (localVoiceStream) {
+            call.answer(localVoiceStream);
+          } else {
+            // Answer listen-only if local mic is still muted
+            call.answer();
+          }
+
+          call.on('stream', (remoteStream) => {
+            const audioEl = document.getElementById('remote-voice-audio');
+            audioEl.srcObject = remoteStream;
+            audioEl.play().catch(() => {
+              showChatBubble('partner', '🎙️ Partner is talking (tap Voice to join)');
+            });
+          });
+        });
+
+        peer.on('error', (err) => {
+          if (err.type === 'unavailable-id') {
+            peer.destroy();
+            peer = new Peer();
+            peer.on('open', () => {
+              remotePeerId = hostPeerId;
+              const conn = peer.connect(hostPeerId, { reliable: true });
+              activeConn = conn;
+              conn.on('open', () => {
+                setConnectionStatus(true, 'Partner Connected • 2 Visitors');
+                broadcastSync();
+                if (voiceEnabled && localVoiceStream) startVoiceCallToPartner();
+              });
+              conn.on('data', handleIncomingPeerData);
+            });
+          }
+        });
+      } catch (e) {
+        setConnectionStatus(false, 'Solo Exploration • Waiting for partner');
+      }
+    }
+    initCrossDeviceMultiplayer();
+
+    function updateVoiceButtonUI() {
+      const btn = document.getElementById('voice-toggle-btn');
+      const icon = document.getElementById('voice-icon');
+      const label = document.getElementById('voice-label');
+      if (voiceEnabled) {
+        btn.classList.add('border-emerald-400/60', 'bg-emerald-950/70', 'text-emerald-200');
+        icon.textContent = '🟢';
+        label.textContent = 'Voice Live';
+      } else {
+        btn.classList.remove('border-emerald-400/60', 'bg-emerald-950/70', 'text-emerald-200');
+        icon.textContent = '🎙️';
+        label.textContent = 'Voice Off';
+      }
+    }
+
+    function startVoiceCallToPartner() {
+      if (!peer || !remotePeerId || !localVoiceStream) return;
+      if (activeMediaCall) activeMediaCall.close();
+      const call = peer.call(remotePeerId, localVoiceStream);
+      activeMediaCall = call;
+      call.on('stream', (remoteStream) => {
+        const audioEl = document.getElementById('remote-voice-audio');
+        audioEl.srcObject = remoteStream;
+        audioEl.play().catch(() => {});
+      });
+    }
+
+    document.getElementById('voice-toggle-btn').onclick = async () => {
+      // Unlock audio playback element immediately on user tap (required for iOS Safari)
+      const audioEl = document.getElementById('remote-voice-audio');
+      audioEl.play().catch(() => {});
+
+      if (voiceEnabled) {
+        voiceEnabled = false;
+        if (localVoiceStream) {
+          localVoiceStream.getTracks().forEach(t => t.stop());
+          localVoiceStream = null;
+        }
+        if (activeMediaCall) {
+          activeMediaCall.close();
+          activeMediaCall = null;
+        }
+        updateVoiceButtonUI();
+        showChatBubble('player', 'Muted mic 🔇');
+        return;
+      }
+
+      try {
+        localVoiceStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+        voiceEnabled = true;
+        updateVoiceButtonUI();
+        showChatBubble('player', 'Voice chat active 🎙️');
+        if (remotePeerId) {
+          startVoiceCallToPartner();
+        }
+      } catch (err) {
+        showChatBubble('player', 'Allow microphone access to talk 🎙️');
+      }
+    };
+
+    let pendingIncomingGesture = null;
+
+    function triggerOrRequestGesture(type) {
+      const cfg = GESTURE_CONFIG[type];
+      if (!cfg) return;
+
+      // Toggle off if already holding hands
+      if (type === 'hands' && state.holdingHands) {
+        state.holdingHands = false;
+        document.getElementById('emote-hands').classList.remove('bg-amber-600/40');
+        broadcastSync({ gestureResponse: { type: 'hands', accepted: false } });
+        return;
+      }
+
+      // If partner is connected live, send the interactive Yes/No prompt to their screen!
+      if (remotePeerActive) {
+        if (type === 'propose') {
+          state.proposing = true;
+          state.sittingOnBench = false;
+          playerAvatar.userData.ringBox.visible = true;
+        }
+        if (cfg.sentBubble) showChatBubble('player', cfg.sentBubble);
+        broadcastSync({ gestureRequest: type });
+      } else {
+        // Solo preview mode before partner joins the link
+        applyGestureLocally(type);
+      }
+    }
+
+    function openIncomingGesturePrompt(type, senderName) {
+      if (type === 'propose') {
+        openBigQuestionModal();
+        return;
+      }
+      const cfg = GESTURE_CONFIG[type];
+      if (!cfg) return;
+      pendingIncomingGesture = type;
+
+      document.getElementById('gesture-prompt-emoji').textContent = cfg.emoji;
+      document.getElementById('gesture-prompt-sender').textContent = `${senderName} asks...`;
+      document.getElementById('gesture-prompt-title').textContent = cfg.askTitle;
+      document.getElementById('gesture-accept-btn').textContent = cfg.yesText;
+      document.getElementById('gesture-decline-btn').textContent = cfg.noText;
+
+      const modal = document.getElementById('gesture-prompt-modal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function applyGestureLocally(type) {
+      if (type === 'hands') {
+        state.holdingHands = true;
+        state.sittingOnBench = false;
+        state.proposing = false;
+        playerAvatar.userData.ringBox.visible = false;
+        document.getElementById('emote-hands').classList.add('bg-amber-600/40');
+        showChatBubble('player', 'Holding hands 🤝💕');
+        spawnCelebrationHearts(12);
+      } else if (type === 'bench') {
+        state.sittingOnBench = true;
+        state.holdingHands = false;
+        state.proposing = false;
+        playerAvatar.userData.ringBox.visible = false;
+        playerAvatar.position.set(isRecipientView ? 0.55 : -0.55, 0, BENCH_POS.z);
+        playerAvatar.rotation.y = Math.PI;
+        cameraYaw = 0;
+        openBigQuestionModal();
+      } else if (type === 'kiss') {
+        spawnCelebrationHearts(22);
+        showChatBubble('player', '💋🌹❤️');
+      } else if (type === 'propose') {
+        state.proposing = true;
+        state.sittingOnBench = false;
+        playerAvatar.userData.ringBox.visible = true;
+        spawnCelebrationHearts(16);
+        openBigQuestionModal();
+      }
+    }
+
+    function handleGestureAcceptedOrDeclined(resp, fromRemote = false) {
+      const { type, accepted } = resp;
+      if (!accepted) {
+        if (type === 'hands') {
+          state.holdingHands = false;
+          document.getElementById('emote-hands').classList.remove('bg-amber-600/40');
+        }
+        if (fromRemote) {
+          showChatBubble('partner', 'Maybe in a moment! 😊');
+        }
+        return;
+      }
+
+      // Both players accepted! Sync the shared pose and hearts
+      if (type === 'hands') {
+        state.holdingHands = true;
+        state.sittingOnBench = false;
+        state.proposing = false;
+        playerAvatar.userData.ringBox.visible = false;
+        document.getElementById('emote-hands').classList.add('bg-amber-600/40');
+        spawnCelebrationHearts(14);
+        if (fromRemote) showChatBubble('partner', 'Yes! 🤝💕');
+      } else if (type === 'bench') {
+        state.sittingOnBench = true;
+        state.holdingHands = false;
+        state.proposing = false;
+        playerAvatar.position.set(isRecipientView ? 0.55 : -0.55, 0, BENCH_POS.z);
+        playerAvatar.rotation.y = Math.PI;
+        cameraYaw = 0;
+        openBigQuestionModal();
+      } else if (type === 'kiss') {
+        spawnCelebrationHearts(28);
+        if (fromRemote) showChatBubble('partner', '💋🌹❤️');
+      }
+    }
+
+    document.getElementById('gesture-accept-btn').onclick = () => {
+      const modal = document.getElementById('gesture-prompt-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      if (!pendingIncomingGesture) return;
+
+      const type = pendingIncomingGesture;
+      pendingIncomingGesture = null;
+      handleGestureAcceptedOrDeclined({ type, accepted: true }, false);
+      broadcastSync({ gestureResponse: { type, accepted: true }, chat: 'Yes! ❤️' });
+    };
+
+    document.getElementById('gesture-decline-btn').onclick = () => {
+      const modal = document.getElementById('gesture-prompt-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+      if (!pendingIncomingGesture) return;
+
+      const type = pendingIncomingGesture;
+      pendingIncomingGesture = null;
+      broadcastSync({ gestureResponse: { type, accepted: false } });
+    };
+
+    document.getElementById('emote-hands').onclick = () => triggerOrRequestGesture('hands');
+    document.getElementById('emote-sit').onclick = () => triggerOrRequestGesture('bench');
+    document.getElementById('emote-kiss').onclick = () => triggerOrRequestGesture('kiss');
+    document.getElementById('emote-propose').onclick = () => triggerOrRequestGesture('propose');
+
+    document.getElementById('chat-form').onsubmit = (e) => {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const msg = input.value.trim();
+      if (!msg) return;
+      showChatBubble('player', msg);
+      input.value = '';
+      broadcastSync({ chat: msg });
+    };
+
+    // Welcome Screen Entry (Unlocks Audio & Fades In Smoothly)
+    document.getElementById('enter-museum-btn').onclick = () => {
+      const welcome = document.getElementById('welcome-screen');
+      welcome.style.opacity = '0';
+      setTimeout(() => welcome.style.display = 'none', 700);
+      if (!state.musicPlaying) {
+        state.musicPlaying = true;
+        pianoSynth.start();
+        document.getElementById('music-label').textContent = 'Pause Music';
+        document.getElementById('music-icon').textContent = '🔊';
+      }
+    };
+
+    // Modals Wiring
+    const studioModal = document.getElementById('studio-modal');
+    const inspectModal = document.getElementById('inspect-modal');
+    const questionModal = document.getElementById('question-modal');
+    const shareModal = document.getElementById('share-modal');
+    const deployModal = document.getElementById('deploy-modal');
+
+    function openInspectModal(frameObj) {
+      document.getElementById('inspect-img').src = frameObj.imageSrc;
+      document.getElementById('inspect-title').textContent = frameObj.title;
+      document.getElementById('inspect-sub').textContent = frameObj.sub;
+      inspectModal.classList.remove('hidden');
+      inspectModal.classList.add('flex');
+    }
+    document.getElementById('close-inspect-btn').onclick = () => {
+      inspectModal.classList.add('hidden');
+      inspectModal.classList.remove('flex');
+    };
+
+    document.getElementById('open-studio-btn').onclick = () => {
+      studioModal.classList.remove('hidden');
+      studioModal.classList.add('flex');
+    };
+    document.getElementById('close-studio-btn').onclick = () => {
+      studioModal.classList.add('hidden');
+      studioModal.classList.remove('flex');
+    };
+
+    // Upload Up to 8 Photos (Auto-Aspect Fit)
+    document.getElementById('photo-upload-input').onchange = (e) => {
+      const files = Array.from(e.target.files).slice(0, 8);
+      const thumbs = document.getElementById('uploaded-thumbs');
+      thumbs.innerHTML = '';
+
+      files.forEach((file, idx) => {
+        const url = URL.createObjectURL(file);
+        const img = document.createElement('img');
+        img.src = url;
+        img.className = 'w-full h-12 object-cover rounded-lg border border-amber-400/50';
+        thumbs.appendChild(img);
+
+        const cleanTitle = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
+        applyImageToFrame(galleryFrames[idx], url, cleanTitle || `Memory #${idx + 1}`, 'Personal Memory');
+      });
+    };
+
+    // Upload MP3 Audio
+    document.getElementById('audio-upload-input').onchange = (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      if (state.customAudioEl) state.customAudioEl.pause();
+      pianoSynth.stop();
+      state.customAudioEl = new Audio(URL.createObjectURL(file));
+      state.customAudioEl.loop = true;
+      state.customAudioEl.play();
+      state.musicPlaying = true;
+      document.getElementById('music-label').textContent = 'Pause Music';
+      document.getElementById('music-icon').textContent = '🔊';
+    };
+
+    document.getElementById('apply-studio-btn').onclick = () => {
+      state.yourName = document.getElementById('input-your-name').value.trim() || 'Alex';
+      state.partnerName = document.getElementById('input-partner-name').value.trim() || 'Sam ❤️';
+      state.yourOutfitColor = document.getElementById('input-your-outfit').value;
+      state.partnerOutfitColor = document.getElementById('input-partner-outfit').value;
+      state.plaqueTitle = document.getElementById('input-plaque-title').value.trim() || 'The Museum of Us';
+      state.plaqueMessage = document.getElementById('input-plaque-msg').value.trim();
+      state.bigQuestion = document.getElementById('input-big-question').value.trim() || 'Will you be my Valentine?';
+      state.yesLabel = document.getElementById('input-yes-label').value.trim() || 'Yes! ❤️';
+      state.noLabel = document.getElementById('input-no-label').value.trim() || 'No';
+
+      document.getElementById('hud-museum-title').textContent = state.plaqueTitle;
+      document.getElementById('welcome-title').textContent = state.plaqueTitle;
+      document.getElementById('welcome-dedication').textContent = `“${state.plaqueMessage}”`;
+      document.getElementById('player-name-tag').textContent = state.yourName;
+      document.getElementById('partner-name-tag').textContent = state.partnerName;
+      playerAvatar.userData.chestMat.color.set(state.yourOutfitColor);
+      partnerAvatar.userData.chestMat.color.set(state.partnerOutfitColor);
+
+      renderPlaque();
+      renderScreenCanvas(false);
+      broadcastSync();
+
+      studioModal.classList.add('hidden');
+      studioModal.classList.remove('flex');
+    };
+
+    document.getElementById('music-toggle-btn').onclick = () => {
+      state.musicPlaying = !state.musicPlaying;
+      if (state.musicPlaying) {
+        pianoSynth.start();
+        document.getElementById('music-label').textContent = 'Pause Music';
+        document.getElementById('music-icon').textContent = '🔊';
+      } else {
+        pianoSynth.stop();
+        document.getElementById('music-label').textContent = 'Play Music';
+        document.getElementById('music-icon').textContent = '🎵';
+      }
+    };
+
+    // Big Question Modal & Playful Runaway "No" Button
+    function openBigQuestionModal() {
+      state.noAttempts = 0;
+      document.getElementById('question-subtitle').textContent = `For ${state.partnerName}`;
+      document.getElementById('question-heading').textContent = state.bigQuestion;
+      const yesBtn = document.getElementById('big-yes-btn');
+      const noBtn = document.getElementById('runaway-no-btn');
+      yesBtn.textContent = state.yesLabel;
+      yesBtn.style.transform = 'scale(1)';
+      noBtn.textContent = state.noLabel;
+      noBtn.style.transform = 'translate(0px, 0px) scale(1)';
+      noBtn.style.display = 'inline-block';
+      document.getElementById('no-tease-text').textContent = '';
+
+      questionModal.classList.remove('hidden');
+      questionModal.classList.add('flex');
+    }
+
+    const runawayNoBtn = document.getElementById('runaway-no-btn');
+    function dodgeNoButton() {
+      state.noAttempts++;
+      document.getElementById('no-tease-text').textContent =
+        NO_TEASE_MESSAGES[Math.min(state.noAttempts - 1, NO_TEASE_MESSAGES.length - 1)];
+
+      const yesScale = Math.min(1.65, 1 + state.noAttempts * 0.14);
+      document.getElementById('big-yes-btn').style.transform = `scale(${yesScale})`;
+
+      if (state.noAttempts >= 6) {
+        runawayNoBtn.style.display = 'none';
+      } else {
+        const rx = (Math.random() - 0.5) * 155;
+        const ry = (Math.random() - 0.5) * 60;
+        const noScale = Math.max(0.55, 1 - state.noAttempts * 0.08);
+        runawayNoBtn.style.transform = `translate(${rx}px, ${ry}px) scale(${noScale})`;
+      }
+    }
+    runawayNoBtn.addEventListener('mouseenter', dodgeNoButton);
+    runawayNoBtn.addEventListener('click', dodgeNoButton);
+
+    document.getElementById('big-yes-btn').onclick = () => {
+      renderScreenCanvas(true);
+      spawnCelebrationHearts(45);
+      showChatBubble('player', 'YES!! ❤️🎉');
+      broadcastSync({ celebrate: true, chat: 'YES!! ❤️' });
+      questionModal.classList.add('hidden');
+      questionModal.classList.remove('flex');
+    };
+
+    document.getElementById('close-question-btn').onclick = () => {
+      state.sittingOnBench = false;
+      state.proposing = false;
+      partnerAvatar.userData.sitting = false;
+      playerAvatar.userData.ringBox.visible = false;
+      questionModal.classList.add('hidden');
+      questionModal.classList.remove('flex');
+    };
+
+    // Share & Deploy Modals
+    document.getElementById('share-gift-btn').onclick = () => {
+      shareModal.classList.remove('hidden');
+      shareModal.classList.add('flex');
+    };
+    document.getElementById('close-share-btn').onclick = () => {
+      shareModal.classList.add('hidden');
+      shareModal.classList.remove('flex');
+    };
+    document.getElementById('copy-link-btn').onclick = () => {
+      const text = document.getElementById('gift-link-code').textContent;
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      document.body.appendChild(temp);
+      temp.select();
+      document.execCommand('copy');
+      document.body.removeChild(temp);
+      document.getElementById('copy-confirm-msg').classList.remove('hidden');
+    };
+
+    // ------------------------------------------------------------------------
+    // 9. CONTROLS, RAYCAST ARTWORK INSPECTION, CHAT BUBBLES & CELEBRATION
+    // ------------------------------------------------------------------------
+    const keys = {};
+    let cameraYaw = 0;
+    let cameraPitch = 0.24;
+    let isDragging = false;
+    let dragMoved = false;
+    let prevPointer = { x: 0, y: 0 };
+
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA') return;
+      keys[e.code] = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      keys[e.code] = false;
+    });
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+
+    container.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      dragMoved = false;
+      prevPointer = { x: e.clientX, y: e.clientY };
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - prevPointer.x;
+      const dy = e.clientY - prevPointer.y;
+      if (Math.hypot(dx, dy) > 4) dragMoved = true;
+      cameraYaw -= dx * 0.0055;
+      cameraPitch = Math.max(0.06, Math.min(0.68, cameraPitch + dy * 0.0045));
+      prevPointer = { x: e.clientX, y: e.clientY };
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (isDragging && !dragMoved) {
+        pointerNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
+        pointerNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(galleryFrames.map(f => f.artMesh));
+        if (hits.length > 0) {
+          const hitFrame = galleryFrames.find(f => f.artMesh === hits[0].object);
+          if (hitFrame) openInspectModal(hitFrame);
+        }
+      }
+      isDragging = false;
+    });
+
+    // Mobile Touch Joystick
+    const joyZone = document.getElementById('mobile-joystick');
+    const joyNub = document.getElementById('joystick-nub');
+    const joyVec = { x: 0, y: 0 };
+    let joyTouchId = null;
+
+    joyZone.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      const t = e.changedTouches[0];
+      joyTouchId = t.identifier;
+      updateJoystick(t.clientX, t.clientY);
+    }, { passive: false });
+
+    joyZone.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) updateJoystick(t.clientX, t.clientY);
+      }
+    }, { passive: false });
+
+    const resetJoystick = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === joyTouchId) {
+          joyTouchId = null;
+          joyVec.x = 0;
+          joyVec.y = 0;
+          joyNub.style.transform = 'translate(0px, 0px)';
+        }
+      }
+    };
+    joyZone.addEventListener('touchend', resetJoystick);
+    joyZone.addEventListener('touchcancel', resetJoystick);
+
+    function updateJoystick(cx, cy) {
+      const rect = joyZone.getBoundingClientRect();
+      const maxR = rect.width * 0.36;
+      let dx = cx - (rect.left + rect.width / 2);
+      let dy = cy - (rect.top + rect.height / 2);
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      joyNub.style.transform = `translate(${dx}px, ${dy}px)`;
+      joyVec.x = dx / maxR;
+      joyVec.y = dy / maxR;
+    }
+
+    // Floating Chat Bubbles
+    const chatTimers = { player: null, partner: null };
+    function showChatBubble(who, text) {
+      const el = document.getElementById(who === 'player' ? 'player-chat' : 'partner-chat');
+      el.textContent = text;
+      el.classList.remove('hidden');
+      clearTimeout(chatTimers[who]);
+      chatTimers[who] = setTimeout(() => el.classList.add('hidden'), 5200);
+    }
+
+    // Falling Celebration Hearts
+    function spawnCelebrationHearts(count = 28) {
+      const layer = document.getElementById('hearts-layer');
+      const emojis = ['❤️', '💖', '🌹', '✨', '💕'];
+      for (let i = 0; i < count; i++) {
+        const span = document.createElement('span');
+        span.className = 'falling-heart';
+        span.textContent = emojis[i % emojis.length];
+        span.style.left = `${Math.random() * 100}vw`;
+        span.style.animationDuration = `${2.6 + Math.random() * 2.4}s`;
+        span.style.animationDelay = `${Math.random() * 0.9}s`;
+        layer.appendChild(span);
+        setTimeout(() => span.remove(), 6000);
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // 10. ARTICULATED HUMAN ANIMATION & SMOOTH 60FPS RENDER LOOP
+    // ------------------------------------------------------------------------
+    function animateHumanRig(avatar, elapsed, dt, isMoving, isSitting, isProposing, holdingHandsSide = 0) {
+      const { pelvis, torso, headGroup, leftLeg, rightLeg, leftArm, rightArm } = avatar.userData;
+
+      if (isSitting) {
+        pelvis.position.y = THREE.MathUtils.lerp(pelvis.position.y, 0.56, 0.16);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -Math.PI / 2.1, 0.16);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, -Math.PI / 2.1, 0.16);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.35, 0.16);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.35, 0.16);
+        return;
+      }
+
+      if (isProposing) {
+        pelvis.position.y = THREE.MathUtils.lerp(pelvis.position.y, 0.54, 0.16);
+        leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, -1.35, 0.16);
+        rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, 1.15, 0.16);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.85, 0.16);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.85, 0.16);
+        return;
+      }
+
+      // Natural standing / walking stride
+      const cycle = elapsed * 8.5;
+      const stride = isMoving ? Math.sin(cycle) * 0.52 : 0;
+
+      pelvis.position.y = THREE.MathUtils.lerp(
+        pelvis.position.y,
+        0.94 + (isMoving ? Math.abs(Math.cos(cycle)) * 0.025 : Math.sin(elapsed * 2.2) * 0.008),
+        0.2
+      );
+
+      leftLeg.rotation.x = THREE.MathUtils.lerp(leftLeg.rotation.x, stride, 0.22);
+      rightLeg.rotation.x = THREE.MathUtils.lerp(rightLeg.rotation.x, -stride, 0.22);
+
+      // Arm swing (or raised inner arm when holding hands!)
+      if (holdingHandsSide === 1) {
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -0.45, 0.18);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.32, 0.18);
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, stride * 0.7, 0.2);
+        leftArm.rotation.z = 0;
+      } else if (holdingHandsSide === -1) {
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -0.45, 0.18);
+        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.32, 0.18);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, -stride * 0.7, 0.2);
+        rightArm.rotation.z = 0;
+      } else {
+        leftArm.rotation.x = THREE.MathUtils.lerp(leftArm.rotation.x, -stride * 0.75, 0.2);
+        rightArm.rotation.x = THREE.MathUtils.lerp(rightArm.rotation.x, stride * 0.75, 0.2);
+        leftArm.rotation.z = THREE.MathUtils.lerp(leftArm.rotation.z, 0.05, 0.2);
+        rightArm.rotation.z = THREE.MathUtils.lerp(rightArm.rotation.z, -0.05, 0.2);
+      }
+
+      // Subtle natural head & torso breathing motion
+      torso.rotation.z = isMoving ? Math.sin(cycle) * 0.03 : 0;
+      headGroup.rotation.y = Math.sin(elapsed * 0.9) * 0.06;
+    }
+
+    const clock = new THREE.Clock();
+
+    function projectLabel(avatar, el) {
+      if (!avatar.visible) {
+        el.style.opacity = '0';
+        return;
+      }
+      const pos = avatar.position.clone();
+      pos.y += (avatar === playerAvatar && (state.sittingOnBench || state.proposing)) ? 1.45 : 1.86;
+      pos.project(camera);
+
+      if (pos.z > 1) {
+        el.style.opacity = '0';
+        return;
+      }
+      const x = (pos.x * 0.5 + 0.5) * window.innerWidth;
+      const y = (-(pos.y * 0.5) + 0.5) * window.innerHeight;
+      el.style.opacity = '1';
+      el.style.left = `${x}px`;
+      el.style.top = `${y}px`;
+    }
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+
+      // Gentle floating dust motes
+      dustMotes.rotation.y = elapsed * 0.015;
+
+      // Hide partner avatar if they disconnect or haven't joined yet
+      if (remotePeerActive && performance.now() - lastRemotePacket > 5000) {
+        remotePeerActive = false;
+        partnerAvatar.visible = false;
+        document.getElementById('partner-label').style.display = 'none';
+        setConnectionStatus(false, 'Waiting for partner to join...');
+      }
+
+      // Player Movement Input
+      let forward = 0;
+      let strafe = 0;
+      if (keys['KeyW'] || keys['ArrowUp']) forward += 1;
+      if (keys['KeyS'] || keys['ArrowDown']) forward -= 1;
+      if (keys['KeyA'] || keys['ArrowLeft']) strafe -= 1;
+      if (keys['KeyD'] || keys['ArrowRight']) strafe += 1;
+      if (joyVec.x !== 0 || joyVec.y !== 0) {
+        strafe += joyVec.x;
+        forward -= joyVec.y;
+      }
+
+      const moving = Math.hypot(forward, strafe) > 0.05;
+      playerAvatar.userData.isMoving = moving;
+
+      if (moving) {
+        if (state.sittingOnBench || state.proposing) {
+          state.sittingOnBench = false;
+          state.proposing = false;
+          playerAvatar.userData.ringBox.visible = false;
+        }
+
+        const speed = 3.8 * dt;
+        const sinY = Math.sin(cameraYaw);
+        const cosY = Math.cos(cameraYaw);
+
+        const moveX = (-sinY * forward + cosY * strafe) * speed;
+        const moveZ = (-cosY * forward - sinY * strafe) * speed;
+
+        let nextX = Math.max(-HALL_W / 2 + 1.15, Math.min(HALL_W / 2 - 1.15, playerAvatar.position.x + moveX));
+        let nextZ = Math.max(-HALL_L / 2 + 1.35, Math.min(HALL_L / 2 - 1.35, playerAvatar.position.z + moveZ));
+
+        // Smooth Velvet Bench Collision Avoidance
+        if (Math.abs(nextX - BENCH_POS.x) < 1.65 && Math.abs(nextZ - BENCH_POS.z) < 0.72) {
+          nextZ = playerAvatar.position.z;
+        }
+
+        playerAvatar.position.x = nextX;
+        playerAvatar.position.z = nextZ;
+
+        // Smooth shortest-angle rotation
+        const targetAngle = Math.atan2(moveX, moveZ);
+        let diff = targetAngle - playerAvatar.rotation.y;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        playerAvatar.rotation.y += diff * Math.min(1, dt * 14);
+
+        broadcastSync();
+      }
+
+      // Partner avatar is strictly controlled by your live partner when connected
+      const partnerMoving = Boolean(partnerAvatar.userData.isMoving);
+
+      // Animate both human avatars
+      animateHumanRig(
+        playerAvatar,
+        elapsed,
+        dt,
+        moving,
+        state.sittingOnBench,
+        state.proposing,
+        state.holdingHands ? -1 : 0
+      );
+      if (partnerAvatar.visible) {
+        animateHumanRig(
+          partnerAvatar,
+          elapsed + 0.8,
+          dt,
+          partnerMoving,
+          Boolean(partnerAvatar.userData.sitting),
+          Boolean(partnerAvatar.userData.proposing),
+          state.holdingHands ? 1 : 0
+        );
+      }
+
+      // Show Bench Interaction Hint when near the velvet bench
+      const distBench = playerAvatar.position.distanceTo(BENCH_POS);
+      const promptEl = document.getElementById('context-prompt');
+      if (distBench < 2.5 && !state.sittingOnBench) {
+        promptEl.classList.remove('hidden');
+      } else {
+        promptEl.classList.add('hidden');
+      }
+
+      // Smooth Third-Person Camera Orbit & Wall Clamping
+      const camDist = 4.35;
+      const desiredCamX = playerAvatar.position.x + Math.sin(cameraYaw) * camDist * Math.cos(cameraPitch);
+      const desiredCamZ = playerAvatar.position.z + Math.cos(cameraYaw) * camDist * Math.cos(cameraPitch);
+      const desiredCamY = 1.48 + Math.sin(cameraPitch) * camDist;
+
+      camera.position.lerp(
+        new THREE.Vector3(
+          Math.max(-HALL_W / 2 + 0.65, Math.min(HALL_W / 2 - 0.65, desiredCamX)),
+          Math.min(WALL_H - 0.55, desiredCamY),
+          Math.max(-HALL_L / 2 + 0.65, Math.min(HALL_L / 2 - 0.65, desiredCamZ))
+        ),
+        0.15
+      );
+
+      camera.lookAt(playerAvatar.position.x, 1.32, playerAvatar.position.z);
+
+      // Update Floating 2D Name Tags & Chat Bubbles
+      projectLabel(playerAvatar, document.getElementById('player-label'));
+      projectLabel(partnerAvatar, document.getElementById('partner-label'));
+
+      renderer.render(scene, camera);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    animate();
+  </script>
+</body>
+</html>
